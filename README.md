@@ -2,7 +2,7 @@
 
 **Generalized input decomposition for agent pipelines.**
 
-```
+```text
 Input → Decomposer → Tiles → Agent Transform → Tiles → Assembler → Output
 ```
 
@@ -14,13 +14,11 @@ A **tile** is the atomic unit of agent work. It's what gets posted as a tick, re
 
 ## The Math is Conservation
 
-Every tile carries a **conservation ratio** (CR) — a measure of how well it preserves information through transformation. The pipeline tracks CR at every stage:
+Every tile carries a **conservation ratio** (CR), a number you or a transform set. `Transform::conservation_ratio` compares sizes (bytes only, not information):
 
-```
+```text
 CR(tiles_out) = Σ |payload_out| / Σ |payload_in|
 ```
-
-Plato agents subscribe to ForgeTicks and can inject transforms mid-pipeline to maintain conservation.
 
 ## Quick Start
 
@@ -46,7 +44,7 @@ assert_eq!(String::from_utf8(output).unwrap(), "apple\n\nbanana\n\ncherry");
 
 ## Tile
 
-```rust
+```text
 pub struct Tile {
     pub kind: TileKind,        // Text, AudioChunk, ImageRegion, DataRow, ...
     pub payload: Vec<u8>,      // The actual data
@@ -67,20 +65,20 @@ pub struct Tile {
 | `JsonDecomposer` | JSON | `StructuredData` |
 | `SubtitleDecomposer` | SRT/VTT | `Text` |
 | `CodeDecomposer` | Source code | `CodeBlock` |
-| `AudioDecomposer` | Raw audio | `AudioChunk` |
-| `ImageDecomposer` | Images | `ImageRegion` |
+| `AudioDecomposer` | Raw PCM audio | `AudioChunk` |
+| `ImageDecomposer` | Images (one tile, not cut) | `ImageRegion` |
 | `SensorDecomposer` | Sensor data | `SensorReading` |
 
 ## Built-in Transforms
 
 | Transform | What it does |
 |---|---|
-| `TranslateTransform` | Marks tiles for translation |
-| `SummarizeTransform` | Reduces tile count by merging |
+| `TranslateTransform` | Not supported: returns an error |
+| `SummarizeTransform` | Merges tiles (does not summarize) |
 | `FilterTransform` | Removes tiles matching predicate |
 | `SortTransform` | Reorders tiles |
 | `MapTransform` | Applies function to each tile |
-| `ConservationTransform` | Verifies CR thresholds |
+| `ConservationTransform` | Flags tiles below a CR threshold |
 | `FluxTransform` | Converts between TileKinds |
 
 ## Built-in Assemblers
@@ -95,9 +93,9 @@ pub struct Tile {
 
 ## A2A Integration
 
-The pipeline emits `ForgeTick` messages compatible with A2A (agent-to-agent) protocols:
+`ForgeTick` is a message type for A2A (agent-to-agent) protocols. The pipeline does not send ticks; you record them.
 
-```rust
+```text
 pub struct ForgeTick {
     pub pipeline_id: Uuid,
     pub stage: String,       // "decompose", "transform", "assemble"
@@ -108,13 +106,15 @@ pub struct ForgeTick {
 }
 ```
 
-Plato agents subscribe to ForgeTicks and can inject transforms mid-pipeline.
-
 ## External Memory
 
 Tiles can be stored and retrieved via the `TileMemory` trait:
 
 ```rust
+use forge_flux::memory::{InMemoryTileMemory, TileMemory};
+use forge_flux::{Tile, TileKind};
+
+let tiles = [Tile::new(TileKind::Text, b"hello".to_vec(), Default::default(), 0)];
 let memory = InMemoryTileMemory::new();
 let ids = memory.store(&tiles).unwrap();
 let retrieved = memory.retrieve(&ids).unwrap();
@@ -123,15 +123,22 @@ let results = memory.search("hello", Some(TileKind::Text), 10).unwrap();
 
 ## The SubForge Pattern
 
-The original use case — subtitle translation — is a 3-line pipeline:
+The original use case, subtitle translation, is a short pipeline. Bring your own translator:
 
 ```rust
+use forge_flux::assemblers::{SubtitleAssembler, SubtitleFormat};
+use forge_flux::*;
+
 let mut p = ForgePipeline::new(
     Box::new(decomposers::SubtitleDecomposer::new()),
-    Box::new(assemblers::SubtitleAssembler::new(SubtitleFormat::Srt)),
+    Box::new(SubtitleAssembler::new(SubtitleFormat::Srt)),
 );
-p.add_transform(Box::new(transforms::TranslateTransform::new("es")));
-let output = p.run(srt_bytes, HashMap::new()).unwrap();
+p.add_transform(Box::new(transforms::MapTransform::new(|tile| {
+    // call your translator here
+    tile.payload.clone()
+})));
+let srt = b"1\n00:00:01,000 --> 00:00:04,000\nHello";
+let output = p.run(srt, Default::default()).unwrap();
 ```
 
 ## Dependencies
@@ -140,6 +147,16 @@ let output = p.run(srt_bytes, HashMap::new()).unwrap();
 - `uuid` — tile/pipeline identification
 
 That's it. Zero heavy dependencies.
+
+## Install
+
+```sh
+cargo add forge-flux
+```
+
+## Version history
+
+See crates.io. Changes are in `CHANGELOG.md`.
 
 ## License
 

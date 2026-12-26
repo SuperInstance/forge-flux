@@ -1,8 +1,9 @@
 [package]
 name = "forge-flux"
-version = "0.1.0"
+version = "0.2.0"
+exclude = ["AGENT.md", "CLAUDE.md", "memory/", ".github/"]
 edition = "2021"
-description = "Generalized input decomposition engine — decompose anything into tiles for agent transform pipelines"
+description = "Generalized input decomposition engine — decompose text, CSV, JSON, subtitles, code and raw audio into tiles for agent transform pipelines"
 license = "MIT"
 repository = "https://github.com/SuperInstance/forge-flux"
 

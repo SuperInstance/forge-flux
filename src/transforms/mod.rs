@@ -1,7 +1,8 @@
-use crate::{Result, Tile, Transform};
+use crate::{ForgeError, Result, Tile, Transform};
 
-/// Translate transform — placeholder that marks tiles as translated.
-/// In production, this would call a translation API.
+/// Translation is not built in: this returns an error, so that untranslated
+/// tiles are never marked as translated. Use [`MapTransform`] to call your own
+/// translator.
 pub struct TranslateTransform {
     target_lang: String,
 }
@@ -19,25 +20,25 @@ impl Transform for TranslateTransform {
         "translate"
     }
 
-    fn transform(&self, mut tiles: Vec<Tile>) -> Result<Vec<Tile>> {
-        for tile in &mut tiles {
-            tile.meta
-                .insert("translated_to".to_string(), self.target_lang.clone());
-            // Mark as translated (actual translation would happen here)
-            tile.meta.insert("translation_status".to_string(), "completed".to_string());
-        }
-        Ok(tiles)
+    fn transform(&self, _tiles: Vec<Tile>) -> Result<Vec<Tile>> {
+        Err(ForgeError::TransformFailed(format!(
+            "translation to {:?} is not supported",
+            self.target_lang
+        )))
     }
 }
 
-/// Summarize transform — reduces tiles by merging consecutive ones.
+/// Merges consecutive tiles into fewer ones. Nothing is shortened or
+/// summarized. Metadata is kept where all merged tiles agree.
 pub struct SummarizeTransform {
     ratio: f64, // target ratio of output tiles to input tiles
 }
 
 impl SummarizeTransform {
     pub fn new(ratio: f64) -> Self {
-        Self { ratio: ratio.clamp(0.01, 1.0) }
+        Self {
+            ratio: ratio.clamp(0.01, 1.0),
+        }
     }
 }
 
@@ -47,37 +48,48 @@ impl Transform for SummarizeTransform {
     }
 
     fn transform(&self, tiles: Vec<Tile>) -> Result<Vec<Tile>> {
+        if self.ratio.is_nan() {
+            return Err(ForgeError::TransformFailed("ratio is NaN".into()));
+        }
         if tiles.is_empty() {
             return Ok(tiles);
         }
 
         let target_count = ((tiles.len() as f64) * self.ratio).ceil() as usize;
-        let target_count = target_count.max(1);
+        let chunk_size = tiles.len().div_ceil(target_count.max(1));
 
-        let chunk_size = tiles.len().div_ceil(target_count);
-        let mut result = Vec::with_capacity(target_count);
-
-        for (i, chunk) in tiles.chunks(chunk_size).enumerate() {
-            let combined_payload: Vec<u8> = chunk
-                .iter()
-                .flat_map(|t| {
-                    let mut v = t.payload.clone();
-                    v.push(b'\n');
-                    v
-                })
-                .collect();
-
-            let source = chunk.first().map(|t| t.source).unwrap_or_default();
-            let mut tile = Tile::new(chunk[0].kind.clone(), combined_payload, source, i as u64);
-            tile.meta.insert(
-                "summarized_from".to_string(),
-                chunk.len().to_string(),
-            );
-            tile.cr = self.ratio;
-            result.push(tile);
-        }
-
-        Ok(result)
+        Ok(tiles
+            .chunks(chunk_size)
+            .enumerate()
+            .map(|(i, chunk)| {
+                let payloads: Vec<&[u8]> = chunk.iter().map(|t| t.payload.as_slice()).collect();
+                let first = &chunk[0];
+                let mut tile = Tile::new(
+                    first.kind.clone(),
+                    payloads.join(&b'\n'),
+                    first.source,
+                    i as u64,
+                );
+                tile.meta = first.meta.clone();
+                tile.meta
+                    .retain(|k, v| chunk.iter().all(|t| t.meta.get(k) == Some(v)));
+                for (key, from) in [("start_ms", first), ("end_ms", &chunk[chunk.len() - 1])] {
+                    if let Some(v) = from.meta.get(key) {
+                        tile.meta.insert(key.to_string(), v.clone());
+                    }
+                }
+                tile.meta
+                    .insert("summarized_from".to_string(), chunk.len().to_string());
+                tile.cr = chunk.iter().map(|t| t.cr).fold(f64::INFINITY, |a, b| {
+                    if a.is_nan() || b.is_nan() {
+                        f64::NAN
+                    } else {
+                        a.min(b)
+                    }
+                });
+                tile
+            })
+            .collect())
     }
 }
 
@@ -120,7 +132,9 @@ pub struct SortTransform {
 }
 
 impl SortTransform {
-    pub fn new(compare: impl Fn(&Tile, &Tile) -> std::cmp::Ordering + Send + Sync + 'static) -> Self {
+    pub fn new(
+        compare: impl Fn(&Tile, &Tile) -> std::cmp::Ordering + Send + Sync + 'static,
+    ) -> Self {
         Self {
             compare: Box::new(compare),
         }
@@ -188,24 +202,25 @@ impl Transform for ConservationTransform {
     }
 
     fn transform(&self, mut tiles: Vec<Tile>) -> Result<Vec<Tile>> {
+        if self.min_cr.is_nan() {
+            return Err(ForgeError::TransformFailed("minimum CR is NaN".into()));
+        }
         for tile in &mut tiles {
-            if tile.cr < self.min_cr {
+            if tile.cr.is_nan() || tile.cr < self.min_cr {
                 tile.meta.insert(
                     "conservation_warning".to_string(),
                     format!("CR {:.3} below minimum {:.3}", tile.cr, self.min_cr),
                 );
             }
-            tile.meta.insert("conservation_checked".to_string(), "true".to_string());
+            tile.meta
+                .insert("conservation_checked".to_string(), "true".to_string());
         }
         Ok(tiles)
     }
 
-    fn conservation_ratio(&self, input: &[Tile], output: &[Tile]) -> f64 {
-        if input.is_empty() {
-            return 1.0;
-        }
-        let avg_cr: f64 = output.iter().map(|t| t.cr).sum::<f64>() / output.len() as f64;
-        avg_cr
+    /// Mean CR of the output; NaN ("not known") without tiles.
+    fn conservation_ratio(&self, _input: &[Tile], output: &[Tile]) -> f64 {
+        output.iter().map(|t| t.cr).sum::<f64>() / output.len() as f64
     }
 }
 
@@ -233,19 +248,12 @@ impl Transform for FluxTransform {
         for tile in &mut tiles {
             if tile.kind == self.source_kind {
                 tile.kind = self.target_kind.clone();
-                tile.meta.insert(
-                    "flux_from".to_string(),
-                    self.source_kind.to_string(),
-                );
-                tile.meta.insert(
-                    "flux_to".to_string(),
-                    self.target_kind.to_string(),
-                );
+                tile.meta
+                    .insert("flux_from".to_string(), self.source_kind.to_string());
+                tile.meta
+                    .insert("flux_to".to_string(), self.target_kind.to_string());
             }
         }
         Ok(tiles)
     }
 }
-
-// Need Tile import for constructors
-
