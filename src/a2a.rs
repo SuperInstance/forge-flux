@@ -13,7 +13,13 @@ pub struct ForgeTick {
 }
 
 impl ForgeTick {
-    pub fn new(pipeline_id: Uuid, stage: impl Into<String>, tiles_in: u64, tiles_out: u64, cr: f64) -> Self {
+    pub fn new(
+        pipeline_id: Uuid,
+        stage: impl Into<String>,
+        tiles_in: u64,
+        tiles_out: u64,
+        cr: f64,
+    ) -> Self {
         Self {
             pipeline_id,
             stage: stage.into(),

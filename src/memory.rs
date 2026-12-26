@@ -40,10 +40,7 @@ impl TileMemory for InMemoryTileMemory {
 
     fn retrieve(&self, ids: &[Uuid]) -> Result<Vec<Tile>> {
         let store = self.tiles.lock().unwrap();
-        let tiles: Vec<Tile> = ids
-            .iter()
-            .filter_map(|id| store.get(id).cloned())
-            .collect();
+        let tiles: Vec<Tile> = ids.iter().filter_map(|id| store.get(id).cloned()).collect();
         Ok(tiles)
     }
 
@@ -128,9 +125,7 @@ mod tests {
         ];
         mem.store(&tiles).unwrap();
 
-        let results = mem
-            .search("hello", Some(TileKind::Text), 10)
-            .unwrap();
+        let results = mem.search("hello", Some(TileKind::Text), 10).unwrap();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].kind, TileKind::Text);
     }
@@ -139,8 +134,8 @@ mod tests {
     fn search_by_meta() {
         let mem = InMemoryTileMemory::new();
         let source = Uuid::new_v4();
-        let tile = Tile::new(TileKind::Text, b"data".to_vec(), source, 0)
-            .with_meta("author", "alice");
+        let tile =
+            Tile::new(TileKind::Text, b"data".to_vec(), source, 0).with_meta("author", "alice");
         mem.store(&[tile]).unwrap();
 
         let results = mem.search("alice", None, 10).unwrap();

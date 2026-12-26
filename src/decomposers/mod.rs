@@ -65,7 +65,8 @@ impl Decomposer for TextDecomposer {
             .into_iter()
             .enumerate()
             .map(|(i, chunk)| {
-                let mut tile = Tile::new(TileKind::Text, chunk.as_bytes().to_vec(), source, i as u64);
+                let mut tile =
+                    Tile::new(TileKind::Text, chunk.as_bytes().to_vec(), source, i as u64);
                 // Inherit relevant meta
                 for (k, v) in meta {
                     if k.starts_with("text_") || k == "lang" || k == "source" {
@@ -155,7 +156,12 @@ impl Decomposer for CsvDecomposer {
                     .map(|s| s.trim())
                     .collect();
 
-                let mut tile = Tile::new(TileKind::DataRow, line.as_bytes().to_vec(), source, i as u64);
+                let mut tile = Tile::new(
+                    TileKind::DataRow,
+                    line.as_bytes().to_vec(),
+                    source,
+                    i as u64,
+                );
 
                 if let Some(ref h) = headers {
                     for (j, val) in values.iter().enumerate() {
@@ -219,9 +225,8 @@ impl Decomposer for JsonDecomposer {
     }
 
     fn decompose(&self, input: &[u8], _meta: &HashMap<String, String>) -> Result<Vec<Tile>> {
-        let value: serde_json::Value = serde_json::from_slice(input).map_err(|e| {
-            crate::ForgeError::DecompositionFailed(format!("invalid JSON: {e}"))
-        })?;
+        let value: serde_json::Value = serde_json::from_slice(input)
+            .map_err(|e| crate::ForgeError::DecompositionFailed(format!("invalid JSON: {e}")))?;
 
         let source = Uuid::new_v4();
 
@@ -277,7 +282,9 @@ impl Decomposer for JsonDecomposer {
         if hint == "json" {
             return 0.95;
         }
-        let trimmed = input.iter().skip_while(|&&b| b == b' ' || b == b'\n' || b == b'\r');
+        let trimmed = input
+            .iter()
+            .skip_while(|&&b| b == b' ' || b == b'\n' || b == b'\r');
         let first = *trimmed.clone().next().unwrap_or(&0);
         if first == b'{' || first == b'[' {
             return 0.8;
@@ -386,7 +393,12 @@ impl Decomposer for SubtitleDecomposer {
                     continue;
                 }
 
-                let mut tile = Tile::new(TileKind::Text, subtitle_text.as_bytes().to_vec(), source, idx);
+                let mut tile = Tile::new(
+                    TileKind::Text,
+                    subtitle_text.as_bytes().to_vec(),
+                    source,
+                    idx,
+                );
                 tile.meta
                     .insert("start_ms".to_string(), start_ms.to_string());
                 tile.meta.insert("end_ms".to_string(), end_ms.to_string());
@@ -695,8 +707,12 @@ impl Decomposer for SensorDecomposer {
             .filter(|l| !l.trim().is_empty())
             .enumerate()
             .map(|(i, line)| {
-                let mut tile =
-                    Tile::new(TileKind::SensorReading, line.trim().as_bytes().to_vec(), source, i as u64);
+                let mut tile = Tile::new(
+                    TileKind::SensorReading,
+                    line.trim().as_bytes().to_vec(),
+                    source,
+                    i as u64,
+                );
                 let parts: Vec<&str> = line.splitn(2, ',').collect();
                 if parts.len() == 2 {
                     tile.meta

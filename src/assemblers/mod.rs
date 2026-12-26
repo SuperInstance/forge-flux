@@ -1,4 +1,3 @@
-
 use crate::{Assembler, Result, Tile};
 
 /// Assembles text tiles into a single text document.
@@ -91,8 +90,15 @@ impl Assembler for CsvAssembler {
         };
 
         // Header
-        let header_cols: Vec<&str> = columns.iter().map(|c| c.strip_prefix("col_").unwrap_or(c)).collect();
-        output.push_str(&header_cols.to_vec().join(&String::from(self.delimiter as char)));
+        let header_cols: Vec<&str> = columns
+            .iter()
+            .map(|c| c.strip_prefix("col_").unwrap_or(c))
+            .collect();
+        output.push_str(
+            &header_cols
+                .to_vec()
+                .join(&String::from(self.delimiter as char)),
+        );
         output.push('\n');
 
         // Rows
@@ -142,10 +148,9 @@ impl Assembler for JsonAssembler {
                     .meta_get("key")
                     .unwrap_or(&tile.index.to_string())
                     .to_string();
-                let value: serde_json::Value = serde_json::from_slice(&tile.payload)
-                    .unwrap_or(serde_json::Value::String(
-                        String::from_utf8_lossy(&tile.payload).to_string(),
-                    ));
+                let value: serde_json::Value = serde_json::from_slice(&tile.payload).unwrap_or(
+                    serde_json::Value::String(String::from_utf8_lossy(&tile.payload).to_string()),
+                );
                 map.insert(key, value);
             }
             serde_json::to_vec_pretty(&serde_json::Value::Object(map))
@@ -261,7 +266,12 @@ mod tests {
 
     fn make_row_tile(row_data: &str, index: u64, meta: HashMap<String, String>) -> Tile {
         let source = Uuid::new_v4();
-        let mut tile = Tile::new(TileKind::DataRow, row_data.as_bytes().to_vec(), source, index);
+        let mut tile = Tile::new(
+            TileKind::DataRow,
+            row_data.as_bytes().to_vec(),
+            source,
+            index,
+        );
         tile.meta = meta;
         tile
     }
@@ -269,10 +279,7 @@ mod tests {
     #[test]
     fn text_assembler_basic() {
         let asm = TextAssembler::new();
-        let tiles = vec![
-            make_text_tile("Hello", 0),
-            make_text_tile("World", 1),
-        ];
+        let tiles = vec![make_text_tile("Hello", 0), make_text_tile("World", 1)];
         let output = asm.assemble(&tiles).unwrap();
         let text = String::from_utf8(output).unwrap();
         assert_eq!(text, "Hello\n\nWorld");
@@ -281,10 +288,7 @@ mod tests {
     #[test]
     fn text_assembler_custom_separator() {
         let asm = TextAssembler::new().with_separator("\n");
-        let tiles = vec![
-            make_text_tile("A", 0),
-            make_text_tile("B", 1),
-        ];
+        let tiles = vec![make_text_tile("A", 0), make_text_tile("B", 1)];
         let output = asm.assemble(&tiles).unwrap();
         assert_eq!(String::from_utf8(output).unwrap(), "A\nB");
     }

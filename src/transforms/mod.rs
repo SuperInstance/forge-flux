@@ -24,7 +24,8 @@ impl Transform for TranslateTransform {
             tile.meta
                 .insert("translated_to".to_string(), self.target_lang.clone());
             // Mark as translated (actual translation would happen here)
-            tile.meta.insert("translation_status".to_string(), "completed".to_string());
+            tile.meta
+                .insert("translation_status".to_string(), "completed".to_string());
         }
         Ok(tiles)
     }
@@ -37,7 +38,9 @@ pub struct SummarizeTransform {
 
 impl SummarizeTransform {
     pub fn new(ratio: f64) -> Self {
-        Self { ratio: ratio.clamp(0.01, 1.0) }
+        Self {
+            ratio: ratio.clamp(0.01, 1.0),
+        }
     }
 }
 
@@ -69,10 +72,8 @@ impl Transform for SummarizeTransform {
 
             let source = chunk.first().map(|t| t.source).unwrap_or_default();
             let mut tile = Tile::new(chunk[0].kind.clone(), combined_payload, source, i as u64);
-            tile.meta.insert(
-                "summarized_from".to_string(),
-                chunk.len().to_string(),
-            );
+            tile.meta
+                .insert("summarized_from".to_string(), chunk.len().to_string());
             tile.cr = self.ratio;
             result.push(tile);
         }
@@ -120,7 +121,9 @@ pub struct SortTransform {
 }
 
 impl SortTransform {
-    pub fn new(compare: impl Fn(&Tile, &Tile) -> std::cmp::Ordering + Send + Sync + 'static) -> Self {
+    pub fn new(
+        compare: impl Fn(&Tile, &Tile) -> std::cmp::Ordering + Send + Sync + 'static,
+    ) -> Self {
         Self {
             compare: Box::new(compare),
         }
@@ -195,7 +198,8 @@ impl Transform for ConservationTransform {
                     format!("CR {:.3} below minimum {:.3}", tile.cr, self.min_cr),
                 );
             }
-            tile.meta.insert("conservation_checked".to_string(), "true".to_string());
+            tile.meta
+                .insert("conservation_checked".to_string(), "true".to_string());
         }
         Ok(tiles)
     }
@@ -233,14 +237,10 @@ impl Transform for FluxTransform {
         for tile in &mut tiles {
             if tile.kind == self.source_kind {
                 tile.kind = self.target_kind.clone();
-                tile.meta.insert(
-                    "flux_from".to_string(),
-                    self.source_kind.to_string(),
-                );
-                tile.meta.insert(
-                    "flux_to".to_string(),
-                    self.target_kind.to_string(),
-                );
+                tile.meta
+                    .insert("flux_from".to_string(), self.source_kind.to_string());
+                tile.meta
+                    .insert("flux_to".to_string(), self.target_kind.to_string());
             }
         }
         Ok(tiles)
@@ -248,4 +248,3 @@ impl Transform for FluxTransform {
 }
 
 // Need Tile import for constructors
-
