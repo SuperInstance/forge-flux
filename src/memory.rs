@@ -47,8 +47,10 @@ impl TileMemory for InMemoryTileMemory {
     fn search(&self, query: &str, kind: Option<TileKind>, limit: usize) -> Result<Vec<Tile>> {
         let store = self.tiles.lock().unwrap();
         let query_lower = query.to_lowercase();
-        let results: Vec<Tile> = store
-            .values()
+        let mut ordered: Vec<&Tile> = store.values().collect();
+        ordered.sort_by_key(|t| (t.source, t.index, t.id));
+        let results: Vec<Tile> = ordered
+            .into_iter()
             .filter(|tile| {
                 if let Some(ref k) = kind {
                     if tile.kind != *k {
@@ -75,7 +77,6 @@ impl TileMemory for InMemoryTileMemory {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
 
     #[test]
     fn store_and_retrieve() {

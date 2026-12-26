@@ -30,7 +30,7 @@ fn pipeline_csv_decompose_filter_assemble() {
         tile.meta
             .get("col_age")
             .and_then(|v| v.parse::<u32>().ok())
-            .map_or(false, |age| age >= 25)
+            .is_some_and(|age| age >= 25)
     })));
     let output = p
         .run(b"name,age\nalice,30\nbob,20\ncharlie,25", HashMap::new())
@@ -51,16 +51,9 @@ fn pipeline_srt_translate_srt() {
         )),
     );
     p.add_transform(Box::new(transforms::TranslateTransform::new("es")));
-    let input = b"1\n00:00:01,000 --> 00:00:04,000\nHello world\n\n2\n00:00:05,000 --> 00:00:08,000\nGoodbye";
-    let (output, stages) = p.run_with_tiles(input, HashMap::new()).unwrap();
-    assert_eq!(stages.len(), 2); // decompose + translate
-
-    let text = String::from_utf8(output).unwrap();
-    assert!(text.contains("Hello world"));
-    // Translation metadata is on tiles, not in the assembled text
-    // Check tiles have translation metadata
-    let translated_tiles = &stages[1];
-    assert_eq!(translated_tiles[0].meta.get("translated_to").unwrap(), "es");
+    let input = b"1\n00:00:01,000 --> 00:00:04,000\nHello world";
+    // No translator is built in, so this must not pass as translated.
+    assert!(p.run(input, HashMap::new()).is_err());
 }
 
 #[test]

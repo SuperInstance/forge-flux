@@ -8,6 +8,7 @@ pub struct ForgeTick {
     pub stage: String,
     pub tiles_in: u64,
     pub tiles_out: u64,
+    #[serde(deserialize_with = "crate::nan_from_null")]
     pub cr: f64,
     pub timestamp: i64,
 }
@@ -59,11 +60,8 @@ impl TickCollector {
         self.ticks.push(tick);
     }
 
-    /// Calculate overall conservation ratio from all ticks.
+    /// Mean CR of the ticks; NaN ("not known") without any.
     pub fn overall_cr(&self) -> f64 {
-        if self.ticks.is_empty() {
-            return 1.0;
-        }
         self.ticks.iter().map(|t| t.cr).sum::<f64>() / self.ticks.len() as f64
     }
 }

@@ -38,6 +38,13 @@ impl fmt::Display for ForgeError {
 
 pub type Result<T> = std::result::Result<T, ForgeError>;
 
+/// JSON has no NaN or infinity and writes `null`; read it back as "not known".
+pub(crate) fn nan_from_null<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<f64, D::Error> {
+    Ok(Option::<f64>::deserialize(d)?.unwrap_or(f64::NAN))
+}
+
 /// A tile is the atomic unit of agent work.
 /// Like a subtitle block, but for ANY data.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -55,6 +62,7 @@ pub struct Tile {
     /// Position in the decomposition sequence
     pub index: u64,
     /// Conservation ratio of this tile (how well it preserves information)
+    #[serde(deserialize_with = "nan_from_null")]
     pub cr: f64,
 }
 
@@ -148,15 +156,12 @@ pub trait Transform: Send + Sync {
     fn name(&self) -> &str;
     /// Apply the transform.
     fn transform(&self, tiles: Vec<Tile>) -> Result<Vec<Tile>>;
-    /// Calculate conservation ratio between input and output.
+    /// Output bytes over input bytes; NaN if there are no input bytes.
     fn conservation_ratio(&self, input: &[Tile], output: &[Tile]) -> f64 {
-        if input.is_empty() {
-            return 1.0;
-        }
         let input_bytes: usize = input.iter().map(|t| t.payload.len()).sum();
         let output_bytes: usize = output.iter().map(|t| t.payload.len()).sum();
         if input_bytes == 0 {
-            return 1.0;
+            return f64::NAN; // nothing to compare with
         }
         (output_bytes as f64) / (input_bytes as f64)
     }
@@ -221,16 +226,6 @@ impl ForgePipeline {
         Ok((output, stages))
     }
 
-    /// Calculate conservation ratio of the full pipeline.
-    pub fn conservation_ratio(&self) -> f64 {
-        if self.transforms.is_empty() {
-            return 1.0;
-        }
-        // Theoretical max CR; actual depends on input data.
-        // Default: product of per-transform CR estimates.
-        1.0 // placeholder; real calculation requires running the pipeline
-    }
-
     /// Get the source ID for this pipeline run.
     pub fn source_id(&self) -> Uuid {
         self.source_id
@@ -265,6 +260,10 @@ pub fn detect_decomposer(
         None
     }
 }
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+pub struct Readme;
 
 #[cfg(test)]
 mod tests {

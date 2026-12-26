@@ -1,4 +1,25 @@
-use crate::{Assembler, Result, Tile};
+use crate::decomposers::{parse_csv, utf8};
+use crate::{Assembler, ForgeError, Result, Tile};
+
+fn failed(message: impl Into<String>) -> ForgeError {
+    ForgeError::AssemblyFailed(message.into())
+}
+
+/// One CSV record, quoted where needed.
+pub(crate) fn csv_line<S: AsRef<str>>(fields: &[S], delimiter: char) -> String {
+    let quote = |f: &str| {
+        let needs = f.contains([delimiter, '"', '\r', '\n'])
+            || f.starts_with('\u{feff}')
+            || (fields.len() == 1 && f.trim().is_empty());
+        if needs {
+            format!("\"{}\"", f.replace('"', "\"\""))
+        } else {
+            f.to_string()
+        }
+    };
+    let fields: Vec<String> = fields.iter().map(|f| quote(f.as_ref())).collect();
+    fields.join(&delimiter.to_string())
+}
 
 /// Assembles text tiles into a single text document.
 pub struct TextAssembler {
@@ -26,10 +47,10 @@ impl Default for TextAssembler {
 
 impl Assembler for TextAssembler {
     fn assemble(&self, tiles: &[Tile]) -> Result<Vec<u8>> {
-        let texts: Vec<String> = tiles
+        let texts: Vec<&str> = tiles
             .iter()
-            .filter_map(|t| std::str::from_utf8(&t.payload).ok().map(|s| s.to_string()))
-            .collect();
+            .map(|t| utf8(&t.payload))
+            .collect::<Result<_>>()?;
 
         Ok(texts.join(&self.separator).into_bytes())
     }
@@ -68,46 +89,72 @@ impl Default for CsvAssembler {
 
 impl Assembler for CsvAssembler {
     fn assemble(&self, tiles: &[Tile]) -> Result<Vec<u8>> {
-        let mut output = String::new();
+        let delimiter = self.delimiter as char;
+        if !delimiter.is_ascii() || matches!(delimiter, '"' | '\r' | '\n') {
+            return Err(failed("unsupported CSV delimiter"));
+        }
 
-        // Determine columns
-        let columns: Vec<String> = if let Some(ref cols) = self.columns {
-            cols.clone()
-        } else {
-            // Infer from first tile's metadata
-            let mut cols: Vec<String> = tiles
-                .first()
-                .map(|t| {
-                    t.meta
-                        .keys()
-                        .filter(|k| k.starts_with("col_"))
-                        .cloned()
-                        .collect()
-                })
-                .unwrap_or_default();
-            cols.sort();
-            cols
-        };
-
-        // Header
-        let header_cols: Vec<&str> = columns
-            .iter()
-            .map(|c| c.strip_prefix("col_").unwrap_or(c))
-            .collect();
-        output.push_str(
-            &header_cols
-                .to_vec()
-                .join(&String::from(self.delimiter as char)),
-        );
-        output.push('\n');
-
-        // Rows
-        for tile in tiles {
-            let row: Vec<String> = columns
+        // Chosen columns, else the order recorded at decomposition, else sorted.
+        let columns: Vec<String> = match (&self.columns, tiles.first()) {
+            (Some(cols), _) => cols
                 .iter()
-                .map(|col| tile.meta.get(col).cloned().unwrap_or_default())
-                .collect();
-            output.push_str(&row.join(&String::from(self.delimiter as char)));
+                .map(|c| c.strip_prefix("col_").unwrap_or(c).to_string())
+                .collect(),
+            (None, None) => Vec::new(),
+            (None, Some(first)) => {
+                let mut cols: Vec<String> = first
+                    .meta
+                    .keys()
+                    .filter_map(|k| k.strip_prefix("col_").map(String::from))
+                    .collect();
+                if cols.iter().all(|c| c.parse::<usize>().is_ok()) {
+                    cols.sort_by_key(|c| c.parse::<usize>().ok());
+                } else {
+                    cols.sort();
+                }
+                if let Some(recorded) = first.meta_get("columns") {
+                    let parsed = parse_csv(recorded, delimiter)?;
+                    if let Some((recorded, _)) = parsed.into_iter().next() {
+                        let mut sorted = recorded.clone();
+                        sorted.sort();
+                        if sorted == cols {
+                            cols = recorded;
+                        }
+                    }
+                }
+                cols
+            }
+        };
+        if columns.is_empty() {
+            return match tiles.is_empty() {
+                true => Ok(Vec::new()),
+                false => Err(failed("tiles have no columns")),
+            };
+        }
+
+        let mut output = String::new();
+        if tiles
+            .first()
+            .and_then(|t| t.meta_get("no_header"))
+            .is_none()
+        {
+            output.push_str(&csv_line(&columns, delimiter));
+            output.push('\n');
+        }
+
+        for tile in tiles {
+            let keys = tile.meta.keys().filter(|k| k.starts_with("col_")).count();
+            if self.columns.is_none() && keys != columns.len() {
+                return Err(failed("tiles have different columns"));
+            }
+            let row: Vec<&str> = columns
+                .iter()
+                .map(|c| {
+                    tile.meta_get(&format!("col_{c}"))
+                        .ok_or_else(|| failed(format!("a tile has no column {c:?}")))
+                })
+                .collect::<Result<_>>()?;
+            output.push_str(&csv_line(&row, delimiter));
             output.push('\n');
         }
 
@@ -139,34 +186,31 @@ impl Default for JsonAssembler {
     }
 }
 
+/// A payload that is JSON is used as such; other UTF-8 becomes a string.
+fn json_value(tile: &Tile) -> Result<serde_json::Value> {
+    match serde_json::from_slice(&tile.payload) {
+        Ok(value) => Ok(value),
+        Err(_) => Ok(serde_json::Value::String(utf8(&tile.payload)?.to_string())),
+    }
+}
+
 impl Assembler for JsonAssembler {
     fn assemble(&self, tiles: &[Tile]) -> Result<Vec<u8>> {
-        if self.wrap_as_object {
+        let value = if self.wrap_as_object {
             let mut map = serde_json::Map::new();
             for tile in tiles {
                 let key = tile
                     .meta_get("key")
-                    .unwrap_or(&tile.index.to_string())
-                    .to_string();
-                let value: serde_json::Value = serde_json::from_slice(&tile.payload).unwrap_or(
-                    serde_json::Value::String(String::from_utf8_lossy(&tile.payload).to_string()),
-                );
-                map.insert(key, value);
+                    .map_or_else(|| tile.index.to_string(), String::from);
+                if map.insert(key.clone(), json_value(tile)?).is_some() {
+                    return Err(failed(format!("two tiles have the key {key:?}")));
+                }
             }
-            serde_json::to_vec_pretty(&serde_json::Value::Object(map))
-                .map_err(|e| crate::ForgeError::AssemblyFailed(format!("JSON serialization: {e}")))
+            serde_json::Value::Object(map)
         } else {
-            let values: Vec<serde_json::Value> = tiles
-                .iter()
-                .map(|tile| {
-                    serde_json::from_slice(&tile.payload).unwrap_or(serde_json::Value::String(
-                        String::from_utf8_lossy(&tile.payload).to_string(),
-                    ))
-                })
-                .collect();
-            serde_json::to_vec_pretty(&values)
-                .map_err(|e| crate::ForgeError::AssemblyFailed(format!("JSON serialization: {e}")))
-        }
+            serde_json::Value::Array(tiles.iter().map(json_value).collect::<Result<_>>()?)
+        };
+        serde_json::to_vec_pretty(&value).map_err(|e| failed(format!("JSON serialization: {e}")))
     }
 }
 
@@ -204,14 +248,23 @@ impl Assembler for SubtitleAssembler {
         }
 
         for (i, tile) in tiles.iter().enumerate() {
-            let start_ms: i64 = tile
-                .meta_get("start_ms")
-                .and_then(|s| s.parse().ok())
-                .unwrap_or((i as i64) * 3000);
-            let end_ms: i64 = tile
-                .meta_get("end_ms")
-                .and_then(|s| s.parse().ok())
-                .unwrap_or(start_ms + 3000);
+            let time = |key: &str, default: i64| match tile.meta_get(key) {
+                None => Ok(default),
+                Some(s) => s
+                    .parse::<i64>()
+                    .ok()
+                    .filter(|&v| v >= 0)
+                    .ok_or_else(|| failed(format!("bad {key}: {s:?}"))),
+            };
+            let start_ms = time("start_ms", (i as i64) * 3000)?;
+            let end_ms = time("end_ms", start_ms.saturating_add(3000))?;
+            let text = utf8(&tile.payload)?;
+            // A blank line would end the cue early and "-->" would start one.
+            if (!text.is_empty() && text.lines().any(|l| l.trim().is_empty()))
+                || text.contains("-->")
+            {
+                return Err(failed(format!("tile {i} cannot be written as one cue")));
+            }
 
             if self.format == SubtitleFormat::Srt {
                 output.push_str(&format!("{}\n", i + 1));
@@ -225,9 +278,7 @@ impl Assembler for SubtitleAssembler {
             let end_fmt = format_timestamp(end_ms).replace(",", sep);
             output.push_str(&format!("{start_fmt} --> {end_fmt}\n"));
 
-            if let Some(text) = tile.payload_as_string() {
-                output.push_str(text);
-            }
+            output.push_str(text);
             output.push_str("\n\n");
         }
 
